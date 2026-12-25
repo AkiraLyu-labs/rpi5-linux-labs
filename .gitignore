@@ -1,0 +1,48 @@
+# 本地课程参考文档与静态预览站点
+/course/
+
+# 上游大体积源码树
+/linux/
+/u-boot/
+/buildroot/
+
+# 编译与内核模块中间产物
+*.o
+*.ko
+*.mod
+*.mod.c
+*.mod.o
+*.cmd
+*.order
+*.symvers
+*.a
+*.so
+*.elf
+Module.symvers
+modules.order
+.tmp_versions/
+
+# Lab 1 交叉编译可执行文件
+hello_dyn
+hello_static
+uart_loopback
+
+# 固件镜像、设备树二进制与压缩包
+*.img
+*.bin
+*.dtb
+*.dtbo
+*.tar.gz
+*.tar.xz
+*.zip
+
+# 敏感凭证与本地临时文件
+*.key
+*.pem
+*id_rsa*
+*id_ed25519*
+.env
+.DS_Store
+*.swp
+*.swo
+.vscode/
