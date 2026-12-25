@@ -1,32 +1,56 @@
 # 实验环境与基线配置
 
-全部交叉编译与模拟实验均在 Arch Linux 宿主机上的 Ubuntu 24.04.5 LTS Distrobox 容器 `rpi5-ubuntu24` 内执行，以规避滚动发行版工具链与目标板 `glibc` 版本跨度过大的问题。容器与宿主机共享 `$HOME` 目录，日常构建产物、上游源码树与原版系统镜像存放在 `~/rpi5-course`，通过验收的文本源码、配置与脱敏日志归档至本仓库。
+全部交叉编译与模拟实验直接在 x86_64 架构的 Arch Linux 宿主机上完成，使用自举构建的独立 AArch64 交叉编译工具链 `~/toolchains/aarch64-rpi5`，替代早期临时配置的 Ubuntu 24.04 Distrobox 容器。日常编译产物、上游源码树与原版系统镜像存放在 `~/rpi5-course`，通过验收的文本源码、配置与脱敏日志归档至本仓库。
 
-## 宿主机与容器配置
+## 宿主机与工具链配置
 
-宿主机运行 x86_64 架构 Arch Linux，使用 `podman` 作为底层容器引擎，通过 `distrobox 1.8.2.5` 创建名为 `rpi5-ubuntu24` 的无根容器，基础镜像为 `quay.io/toolbx/ubuntu-toolbox:24.04`。创建完成后将容器内 `/etc/apt/sources.list.d/ubuntu.sources` 的软件源切换至 `https://mirrors.ustc.edu.cn/ubuntu/`（原始配置备份于容器内 `/root/ubuntu.sources.orig`），以保证依赖安装速度与稳定性。由于宿主机登录 shell 为 Fish 4.10.0 而容器自带 Fish 3.7.0，且宿主机 Fish 配置中含仅在宿主机安装的工具别名，已将容器内用户 `akira` 的登录 shell 调整为 `/bin/bash`，使 `distrobox enter rpi5-ubuntu24` 启动后可直接兼容 POSIX 与 Bash 实验命令。
+宿主机运行 x86_64 架构 Arch Linux，本地编译器为 `gcc (GCC) 16.2.1 20260810`，本地 C 库为 `GNU libc 2.44`。交叉工具链按五阶段 LFS 方式从源码自举至独立目录 `~/toolchains/aarch64-rpi5`，与宿主机系统目录隔离，包含 `Binutils 2.44`、`Linux 6.12.123` UAPI 头文件、`GCC 14.4.0` 与 `glibc 2.41`，完整的构建过程、原理说明与排障记录见 [docs/toolchain-bootstrap.md](toolchain-bootstrap.md)。构建完成后已清理 `9.2 GiB` 临时源码与构建目录，保留的工具链本体占用 `1.8 GiB`，并将 GCC 运行时共享库（`libgcc_s.so.1`、`libstdc++.so.6`、`libatomic.so.1`、`libgomp.so.1`）同步至 `$SYSROOT/usr/lib/` 以支持 `qemu-aarch64` 运行动态 C++ 程序。
 
-容器内已安装课程所需的交叉编译工具链、内核与 U-Boot 构建依赖及模拟与串口工具，包括 `crossbuild-essential-arm64`、`build-essential`、`device-tree-compiler`、`qemu-system-arm`、`qemu-user`、`picocom`、`minicom`、`socat`、`kmod`、`openssh-client`、`git`、`make`、`bc`、`bison`、`flex`、`swig`、`libssl-dev`、`libncurses-dev`、`libelf-dev`、`libgnutls28-dev`、`uuid-dev`、`pkg-config`、`python3-dev`、`python3-setuptools`、`rsync`、`file`、`cpio`、`xz-utils`、`wget`、`unzip`、`patch`、`bzip2`、`nano` 与 `ca-certificates`。
+宿主机除工具链外，还需具备内核、U-Boot、设备树、串口与模拟工具。本机已安装 `base-devel`、`dtc`、`socat`、`qemu-system-aarch64`、`qemu-aarch64`、`rpi-imager`、`bc`、`bison`、`flex`、`cpio`、`libelf`、`ncurses`、`openssl`、`gnutls`、`rsync`、`xz`、`gawk`、`texinfo`、`gmp`、`mpfr`、`libmpc` 与 `libisl`，串口终端与 U-Boot 辅助依赖通过以下命令补齐：
 
-日常进入容器与切换工作区的命令如下：
+```bash
+sudo pacman -S --needed picocom swig python-setuptools
+```
 
-1. 启动并进入构建容器：
-   ```bash
-   distrobox enter rpi5-ubuntu24
+日常做实验时在终端按需加载激活脚本，避免修改宿主机全局 `PATH`：
+
+1. Fish 会话激活环境：
+   ```fish
+   source ~/toolchains/env-rpi5.fish
+   cd ~/rpi5-course
    ```
-2. 切换至实验构建目录：
+2. Bash 会话激活环境：
    ```bash
+   source ~/toolchains/env-rpi5.sh
    cd ~/rpi5-course
    ```
 
+在 Arch 宿主机上构建 U-Boot 或 Linux 内核时，目标架构代码由自建的 `aarch64-linux-gnu-gcc 14.4.0` 编译，宿主机辅助工具（如 `kconfig`、`fixdep`、`mkimage`）调用本地 `/usr/bin/gcc` (`16.2.1`)。遇到旧版辅助代码因 C23 默认标准报错时，在 `make` 命令中追加 `HOSTCFLAGS="-std=gnu17"`。
+
 ## 工具链校验
 
-容器内实测 `aarch64-linux-gnu-gcc -dumpmachine` 输出为 `aarch64-linux-gnu`，完整版本输出已同步保存至 `~/rpi5-course/logs/toolchain.txt` 与本仓库的 [configs/toolchain.txt](../configs/toolchain.txt)，编译器版本为 `aarch64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0`，配套交叉 C 库为 `libc6-dev-arm64-cross 2.39`。已使用 Lab 1 的 `hello.c` 在临时目录验证动态链接与静态链接两种 AArch64 ELF 构建流程，并通过 `qemu-aarch64 -L /usr/aarch64-linux-gnu` 与 `qemu-aarch64` 确认两者均正常输出 `Hello, AArch64 Linux!`。
+实测 `aarch64-linux-gnu-gcc -dumpmachine` 输出 `aarch64-linux-gnu`，`-print-sysroot` 指向 `/home/akira/toolchains/aarch64-rpi5/aarch64-linux-gnu/sysroot`，版本快照已归档至 [configs/toolchain.txt](../configs/toolchain.txt) 与 `~/rpi5-course/logs/toolchain.txt`。使用该工具链分别编译动态与静态 C 程序（Lab 1 的 `hello.c`）以及动态 C++ 测试程序，产物在宿主机 `qemu-aarch64 -L "$SYSROOT"` 与 Raspberry Pi 5 真机上均正常执行，真机 `ldd` 正确解析至 `/lib/aarch64-linux-gnu/libc.so.6`、`/lib/aarch64-linux-gnu/libstdc++.so.6` 与 `/lib/ld-linux-aarch64.so.1`。
 
 ## 串口访问权限
 
-在 Arch Linux 上接入 USB–TTL 串口适配器后，串口设备节点通常归属 `uucp` 用户组。由于无根容器内的 `sudo` 无法提升对宿主机设备节点的访问权限，如需在容器内直接运行 `picocom` 访问 `/dev/ttyUSB0`，需在 Arch 宿主机执行 `sudo usermod -aG uucp akira` 并重新登录生效，或在宿主机终端直接使用具备相应权限的串口工具。
+Arch Linux 下接入 USB–TTL 串口适配器后，`/dev/ttyUSB*` 设备节点通常归属 `uucp` 用户组。在宿主机执行以下命令并重新登录后，普通用户即可直接运行 `picocom` 访问调试串口：
 
-## 目标板基线与单卡恢复
+```bash
+sudo usermod -aG uucp "$USER"
+```
 
-目标板系统刷写、SSH 连接核验、16 KiB 内存页检查（`getconf PAGESIZE`）、原版 `kernel_2712.img` SHA-256 校验和及 FAT32/ext4 离线恢复演练完成后，在此补充实测记录与脱敏输出。单卡实验全程保持原版 `/boot/firmware/kernel_2712.img`、原版 DTB、`overlays/` 与 `/lib/modules` 对应目录不变，原始备份存放在 `~/rpi5-course/backup/`，不提交至本仓库。
+## 目标板硬件基线与单卡恢复
+
+通过 SSH 实测目标板硬件、分区与系统基线如下：
+
+| 项目 | 实测结果 |
+| --- | --- |
+| 主板型号 | `Raspberry Pi 5 Model B Rev 1.0` (`aarch64`) |
+| 操作系统 | `Debian GNU/Linux 13 (trixie)` |
+| 内存页大小 | `getconf PAGESIZE` = `16384` (16 KiB) |
+| 系统 C 库与动态链接器 | `Debian GLIBC 2.41`，`/lib/ld-linux-aarch64.so.1` |
+| 原生工具链参考 | `GCC 14.2.0`、`GNU ld 2.44` |
+| 当前运行内核 | `Linux 6.18.51-dae+`（`/boot/firmware/kernel_2712.img` 为 `9.8 MiB`） |
+| 分区挂载 | `/` 挂载于 `/dev/mmcblk0p2` (`ext4`)，`/boot/firmware` 挂载于 `/dev/mmcblk0p1` (`vfat`) |
+
+目标板当前运行的 `6.18.51-dae+` 为定制内核，进入 Lab 2 与 Lab 3 之前必须先完成 Lab 0 Exercise 3–4 的基线备份与离线恢复演练：在目标板与宿主机 `~/rpi5-course/backup/` 同步保存原始 `config.txt`、`cmdline.txt`、`kernel_2712.img` 及 SHA-256 校验和，确保实验全程保持原版内核镜像、原版 DTB、`overlays/` 与 `/lib/modules` 对应目录不变。原始备份文件存放在 `~/rpi5-course/backup/`，不提交至本仓库。
